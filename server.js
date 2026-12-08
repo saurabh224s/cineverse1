@@ -1,128 +1,32 @@
-// ==========================================
-// CINEVERSE - NODE.JS BACKEND SERVER
-// ==========================================
-const express = require('express');
-const cors = require('cors');
-const path = require('path');
-const fetch = require('node-fetch');
 require('dotenv').config();
-
-const app = express();
-const PORT = process.env.PORT || 3000;
-const TMDB_KEY = process.env.TMDB_API_KEY;
-const TMDB_BASE = 'https://api.themoviedb.org/3';
-
-// ===== MIDDLEWARE =====
-app.use(cors());
-app.use(express.json());
-app.use(express.static(path.join(__dirname)));
-
-// ===== TMDB PROXY (hide API key) =====
-async function tmdbFetch(endpoint, params = {}) {
-  const url = new URL(`${TMDB_BASE}${endpoint}`);
-  url.searchParams.append('api_key', TMDB_KEY);
-  url.searchParams.append('language', 'en-US');
-  Object.entries(params).forEach(([k,v]) => url.searchParams.append(k, v));
-  const res = await fetch(url.toString());
-  return res.json();
-}
-
-// ===== ROUTES =====
-
-// Trending
-app.get('/api/trending', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/trending/movie/week', { page: req.query.page || 1 });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// Popular Movies
-app.get('/api/movies/popular', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/movie/popular', { page: req.query.page || 1 });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// Top Rated
-app.get('/api/movies/top-rated', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/movie/top_rated', { page: req.query.page || 1 });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// Upcoming
-app.get('/api/movies/upcoming', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/movie/upcoming');
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// Movie Details
-app.get('/api/movies/:id', async (req, res) => {
-  try {
-    const data = await tmdbFetch(`/movie/${req.params.id}`, {
-      append_to_response: 'videos,credits,similar,recommendations'
-    });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// TV Shows
-app.get('/api/tv/popular', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/tv/popular', { page: req.query.page || 1 });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-app.get('/api/tv/:id', async (req, res) => {
-  try {
-    const data = await tmdbFetch(`/tv/${req.params.id}`, {
-      append_to_response: 'videos,credits,similar'
-    });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// Search
-app.get('/api/search', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/search/multi', {
-      query: req.query.q,
-      page: req.query.page || 1
-    });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to search' }); }
-});
-
-// Discover by Genre
-app.get('/api/discover', async (req, res) => {
-  try {
-    const data = await tmdbFetch('/discover/movie', {
-      with_genres: req.query.genre,
-      sort_by: 'popularity.desc',
-      page: req.query.page || 1
-    });
-    res.json(data);
-  } catch { res.status(500).json({ error: 'Failed to fetch' }); }
-});
-
-// Health check
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'OK', version: '1.0.0', name: 'CineVerse API' });
-});
-
-// ===== SERVE FRONTEND =====
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
-});
-
-app.listen(PORT, () => {
-  console.log(`🎬 CineVerse Server running on http://localhost:${PORT}`);
-});
-
-module.exports = app;
+const express=require('express'),helmet=require('helmet'),rateLimit=require('express-rate-limit'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),cookieParser=require('cookie-parser'),{Pool}=require('pg'),path=require('path');
+const app=express(),production=process.env.NODE_ENV==='production';
+const pool=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==='false'?false:{rejectUnauthorized:false},max:5,idleTimeoutMillis:10000,connectionTimeoutMillis:5000}):null;
+app.disable('x-powered-by');app.set('trust proxy',1);
+app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'"],styleSrc:["'self'","'unsafe-inline'",'https://fonts.googleapis.com'],fontSrc:["'self'",'https://fonts.gstatic.com'],imgSrc:["'self'","data:",'https://image.tmdb.org'],connectSrc:["'self'",'https://api.themoviedb.org'],frameSrc:["'self'",'https://www.youtube-nocookie.com'],mediaSrc:["'self:","https:"],objectSrc:["'none'"],upgradeInsecureRequests:production?[]:null}}}));
+app.use(express.json({limit:'30kb'}));app.use(cookieParser());app.use(express.static(path.join(__dirname),{index:false,dotfiles:'ignore',maxAge:production?'1h':0}));
+app.use('/api',rateLimit({windowMs:60000,limit:90,standardHeaders:'draft-8',legacyHeaders:false}));
+const authLimit=rateLimit({windowMs:900000,limit:12,standardHeaders:'draft-8',legacyHeaders:false});
+function token(user){if(!process.env.JWT_SECRET)throw Error('JWT_SECRET is not configured');return jwt.sign({sub:String(user.id)},process.env.JWT_SECRET,{expiresIn:'7d'});}
+function cookie(res,user){res.cookie('cineverse_session',token(user),{httpOnly:true,secure:production,sameSite:'lax',path:'/',maxAge:604800000});}
+function db(req,res,next){if(!pool)return res.status(503).json({error:'Database not configured. Set DATABASE_URL and run db/schema.sql.'});next();}
+function emailOk(s){return typeof s==='string'&&s.length<=254&&/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(s);}
+function auth(req,res,next){try{if(!pool)return res.status(503).json({error:'Database not configured.'});const t=req.cookies.cineverse_session;if(!t)return res.status(401).json({error:'Please sign in first.'});const p=jwt.verify(t,process.env.JWT_SECRET);pool.query('SELECT id,name,email FROM users WHERE id=$1',[p.sub]).then(r=>{if(!r.rowCount)return res.status(401).json({error:'Session expired.'});req.user=r.rows[0];next();}).catch(()=>res.status(500).json({error:'Unable to validate session.'}));}catch{return res.status(401).json({error:'Session expired. Please sign in again.'});}}
+app.get('/api/health',async(req,res)=>{let database='not_configured';if(pool){try{await pool.query('SELECT 1');database='connected';}catch{database='unavailable';}}res.json({status:database==='unavailable'?'degraded':'ok',database,tmdb:Boolean(process.env.TMDB_API_KEY)});});
+app.post('/api/auth/register',authLimit,db,async(req,res)=>{const b=req.body||{};if(typeof b.name!=='string'||b.name.trim().length<2||b.name.trim().length>80)return res.status(400).json({error:'Name must be 2–80 characters.'});if(!emailOk(b.email))return res.status(400).json({error:'Enter a valid email.'});if(typeof b.password!=='string'||b.password.length<8||b.password.length>128)return res.status(400).json({error:'Password must be 8–128 characters.'});try{const hash=await bcrypt.hash(b.password,12),r=await pool.query('INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING id,name,email',[b.name.trim(),b.email.toLowerCase(),hash]);cookie(res,r.rows[0]);res.status(201).json({user:r.rows[0]});}catch(e){if(e.code==='23505')return res.status(409).json({error:'Email already registered.'});console.error(e.message);res.status(500).json({error:'Unable to create account.'});}});
+app.post('/api/auth/login',authLimit,db,async(req,res)=>{const b=req.body||{};if(!emailOk(b.email)||typeof b.password!=='string'||b.password.length>128)return res.status(400).json({error:'Enter your email and password.'});try{const r=await pool.query('SELECT id,name,email,password_hash FROM users WHERE email=$1',[b.email.toLowerCase()]),u=r.rows[0];if(!u||!await bcrypt.compare(b.password,u.password_hash))return res.status(401).json({error:'Email or password is incorrect.'});cookie(res,u);res.json({user:{id:u.id,name:u.name,email:u.email}});}catch(e){console.error(e.message);res.status(500).json({error:'Unable to sign in.'});}});
+app.get('/api/auth/me',db,auth,(req,res)=>res.json({user:req.user}));
+app.post('/api/auth/logout',(req,res)=>{res.clearCookie('cineverse_session',{httpOnly:true,secure:production,sameSite:'lax',path:'/'});res.json({ok:true});});
+const catalogue=new Set(['trending/movie/week','movie/popular','movie/top_rated','movie/upcoming','tv/popular','tv/top_rated','tv/on_the_air','search/multi','discover/movie']);
+app.get('/api/tmdb/:resource(*)',async(req,res)=>{if(!process.env.TMDB_API_KEY)return res.status(503).json({error:'TMDB_API_KEY is not configured on the server.'});const resource=req.params.resource,match=resource.match(/^(movie|tv)\\/(\\d+)$/);if(!catalogue.has(resource)&&!match)return res.status(404).json({error:'Unknown catalogue endpoint.'});const q=new URLSearchParams({api_key:process.env.TMDB_API_KEY,language:'en-US'});['page','query','with_genres','sort_by','region'].forEach(k=>{if(typeof req.query[k]==='string'&&req.query[k].length<120)q.set(k,req.query[k]);});if(match)q.set('append_to_response','videos,credits,similar,recommendations');try{const r=await fetch('https://api.themoviedb.org/3/'+resource+'?'+q.toString()),data=await r.json();if(!r.ok)return res.status(r.status===401?502:r.status).json({error:data.status_message||'TMDB request failed.'});res.set('Cache-Control','public, s-maxage=300, stale-while-revalidate=600').json(data);}catch(e){console.error(e.message);res.status(502).json({error:'Movie catalogue temporarily unavailable.'});}});
+app.get('/api/live',(req,res)=>{try{const data=JSON.parse(process.env.LIVE_CHANNELS_JSON||'[]');const channels=Array.isArray(data)?data.filter(x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.streamUrl==='string'&&x.streamUrl.startsWith('https://')).map(x=>({id:x.id,name:x.name,description:x.description||'',streamUrl:x.streamUrl})):[];res.json({channels});}catch{res.status(500).json({error:'LIVE_CHANNELS_JSON must be a JSON array.'});}});
+app.get('/api/watchlist',db,auth,async(req,res)=>{const r=await pool.query('SELECT tmdb_id AS "tmdbId",media_type AS "mediaType",title,poster_path AS "posterPath",release_date AS "releaseDate" FROM watchlist WHERE user_id=$1 ORDER BY created_at DESC',[req.user.id]);res.json({items:r.rows});});
+app.post('/api/watchlist',db,auth,async(req,res)=>{const b=req.body||{};if(!Number.isInteger(Number(b.tmdbId))||Number(b.tmdbId)<1||!['movie','tv'].includes(b.mediaType)||typeof b.title!=='string'||!b.title.trim()||b.title.length>240)return res.status(400).json({error:'Invalid watchlist item.'});try{await pool.query('INSERT INTO watchlist(user_id,tmdb_id,media_type,title,poster_path,release_date) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,tmdb_id,media_type) DO NOTHING',[req.user.id,Number(b.tmdbId),b.mediaType,b.title.trim(),typeof b.posterPath==='string'?b.posterPath:null,typeof b.releaseDate==='string'?b.releaseDate:null]);res.status(201).json({ok:true});}catch(e){console.error(e.message);res.status(500).json({error:'Unable to save title.'});}});
+app.delete('/api/watchlist/:kind/:id',db,auth,async(req,res)=>{if(!['movie','tv'].includes(req.params.kind)||!/^\\d+$/.test(req.params.id))return res.status(400).json({error:'Invalid watchlist item.'});await pool.query('DELETE FROM watchlist WHERE user_id=$1 AND tmdb_id=$2 AND media_type=$3',[req.user.id,Number(req.params.id),req.params.kind]);res.json({ok:true});});
+app.get('/api/comments/:kind/:id',db,async(req,res)=>{if(!['movie','tv'].includes(req.params.kind)||!/^\\d+$/.test(req.params.id))return res.status(400).json({error:'Invalid title.'});const r=await pool.query('SELECT c.id,c.body,c.created_at,u.name AS author FROM comments c JOIN users u ON u.id=c.user_id WHERE c.media_type=$1 AND c.tmdb_id=$2 ORDER BY c.created_at DESC LIMIT 50',[req.params.kind,Number(req.params.id)]);res.json({comments:r.rows});});
+app.post('/api/comments/:kind/:id',db,auth,async(req,res)=>{const body=req.body?.body;if(!['movie','tv'].includes(req.params.kind)||!/^\\d+$/.test(req.params.id)||typeof body!=='string'||!body.trim()||body.length>1000)return res.status(400).json({error:'Comment must be 1–1000 characters.'});const r=await pool.query('INSERT INTO comments(user_id,media_type,tmdb_id,body) VALUES($1,$2,$3,$4) RETURNING id,body,created_at',[req.user.id,req.params.kind,Number(req.params.id),body.trim()]);res.status(201).json({comment:{...r.rows[0],author:req.user.name}});});
+app.get('/api/*',(req,res)=>res.status(404).json({error:'API route not found.'}));
+app.get('*',(req,res)=>res.sendFile(path.join(__dirname,'index.html')));
+app.use((err,req,res,next)=>{console.error(err.message);res.status(500).json({error:'Unexpected server error.'});});
+if(require.main===module)app.listen(process.env.PORT||3000,()=>console.log('CineVerse server ready'));
+module.exports=app;
